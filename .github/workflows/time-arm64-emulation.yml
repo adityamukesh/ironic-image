@@ -1,0 +1,85 @@
+# Throwaway measurement workflow for metal3-io/ironic-image#502. Not for upstream.
+# Times an image build the way the publish job would run with multiPlatform
+# (one ubuntu-latest runner, docker-container builder, amd64+arm64 in one
+# buildx call, no layer cache), against native single-arch builds.
+name: time-arm64-emulation
+
+on:
+  push:
+    branches:
+    - time-arm64-emulation
+
+permissions:
+  contents: read
+
+env:
+  BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+
+jobs:
+  emulated:
+    name: emulated amd64+arm64 (${{ matrix.base }}) on ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        base:
+        - stream9
+        - stream10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Runner info
+      run: |
+        nproc
+        free -g
+        ls /proc/sys/fs/binfmt_misc/ || true
+        docker version
+        docker buildx version
+    - name: Create builder (as docker-build-push does with multiPlatform)
+      run: |
+        docker buildx create --use
+        docker buildx inspect --bootstrap
+    - name: Build linux/amd64,linux/arm64
+      env:
+        BASE: ${{ matrix.base }}
+      run: |
+        start=$(date +%s)
+        docker buildx build -f Dockerfile \
+          --build-arg BASE_IMAGE="quay.io/centos/centos:${BASE}-minimal" \
+          --platform linux/amd64,linux/arm64 \
+          --progress=plain .
+        end=$(date +%s)
+        echo "TOTAL_BUILD_SECONDS=$((end - start))"
+
+  native:
+    name: native ${{ matrix.platform }} (stream9) on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - runner: ubuntu-latest
+          platform: linux/amd64
+        - runner: ubuntu-24.04-arm
+          platform: linux/arm64
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Create builder
+      run: |
+        docker buildx create --use
+        docker buildx inspect --bootstrap
+    - name: Build ${{ matrix.platform }}
+      env:
+        PLATFORM: ${{ matrix.platform }}
+      run: |
+        start=$(date +%s)
+        docker buildx build -f Dockerfile \
+          --platform "${PLATFORM}" \
+          --progress=plain .
+        end=$(date +%s)
+        echo "TOTAL_BUILD_SECONDS=$((end - start))"
